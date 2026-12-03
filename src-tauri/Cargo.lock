@@ -3775,7 +3775,7 @@ dependencies = [
 
 [[package]]
 name = "ratelline"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "atomicwrites",
  "aws-config",
