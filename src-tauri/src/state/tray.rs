@@ -4,13 +4,15 @@ use crate::preferences::{resolved_language, Language};
 
 pub(super) fn update_tray<R: Runtime>(app: &AppHandle<R>, snapshot: &Snapshot) {
     let (title, tooltip) = presentation(snapshot, Utc::now());
-    if let Some(tray) = app.tray_by_id(crate::TRAY_ID) {
+    if let Err(error) = crate::desktop::with_tray_on_main_thread(app, move |tray| {
         if let Err(error) = tray.set_title(title) {
             eprintln!("Could not update tray title: {error}");
         }
         if let Err(error) = tray.set_tooltip(Some(tooltip)) {
             eprintln!("Could not update tray tooltip: {error}");
         }
+    }) {
+        eprintln!("Could not schedule the tray update: {error}");
     }
     #[cfg(target_os = "macos")]
     crate::tray_animation::sync(

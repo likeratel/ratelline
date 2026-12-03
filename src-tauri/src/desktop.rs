@@ -4,7 +4,7 @@ use serde::Serialize;
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     App, AppHandle, Emitter, Listener, Manager,
 };
 use tauri_plugin_autostart::ManagerExt as _;
@@ -209,14 +209,37 @@ fn tray_icon(app: &App) -> tauri::Result<Option<Image<'static>>> {
     }
 }
 
+/// Runs `action` with the tray handle on the main thread.
+///
+/// The handle's reference count is not atomic. Looking it up, cloning it, or
+/// dropping it on a worker thread while the main thread does the same can
+/// corrupt the count, and the menu-bar icon then removes itself while the app
+/// keeps running. Every tray access must go through here (or already be on
+/// the main thread). `action` is skipped when no tray exists.
+pub(crate) fn with_tray_on_main_thread<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    action: impl FnOnce(&TrayIcon<R>) + Send + 'static,
+) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(TRAY_ID) {
+            action(&tray);
+        }
+    })
+}
+
 /// Rebuilds the native tray menu after `Settings.preferences.language` changes.
 pub(crate) fn refresh_tray_menu(app: &AppHandle, language: Language) -> Result<(), String> {
-    let tray = app
-        .tray_by_id(TRAY_ID)
-        .ok_or_else(|| "The tray icon is unavailable.".to_owned())?;
     let menu = localized_menu(app, resolved_language(&language))
         .map_err(|error| format!("The localized tray menu could not be built: {error}"))?;
-    tray.set_menu(Some(menu))
+    let (sender, receiver) = std::sync::mpsc::channel();
+    with_tray_on_main_thread(app, move |tray| {
+        let _ = sender.send(tray.set_menu(Some(menu)));
+    })
+    .map_err(|error| format!("The localized tray menu could not be scheduled: {error}"))?;
+    receiver
+        .recv()
+        .map_err(|_| "The tray icon is unavailable.".to_owned())?
         .map_err(|error| format!("The localized tray menu could not be applied: {error}"))
 }
 
